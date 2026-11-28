@@ -18,21 +18,10 @@ spring:
     # próximas migrações (V2+) é que rodam de verdade lá; banco novo roda a V1
     baseline-on-migrate: true
     baseline-version: 1
-
-server:
-  port: ${PORT:8080}
-
-app:
-  jwt:
-    # gere um secret forte: openssl rand -base64 64 (mínimo 32 bytes). O JwtService RECUSA
-    # este placeholder em qualquer ambiente sem o perfil dev ou test ativo explicitamente.
-    secret: ${JWT_SECRET:troque-este-secret-em-producao-com-uma-chave-de-64-bytes-no-minimo!!}
-    # 24h (antes eram 7 dias). Override por ambiente: JWT_EXPIRATION_MS (para teste/domingo).
-    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
-  cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
-  # e-mail de verificação: SEM host o transporte é o de LOG. Credenciais na VM via env (
-  # nomes em .env.example); starttls é o padrão da porta 587.
+  # e-mail de verificação: SEM host o transporte é o de LOG. Credenciais na VM via env
+  # (nomes em .env.example); starttls é o padrão da porta 587. O bloco PRECISA ser
+  # spring.mail.* — dentro de app: virava app.mail.* e o autoconfig não criava o
+  # JavaMailSender (prod completo não subia).
   mail:
     host: ${SMTP_HOST:}
     port: ${SMTP_PORT:587}
@@ -48,6 +37,19 @@ app:
       "mail.smtp.connectiontimeout": 5000
       "mail.smtp.timeout": 10000
       "mail.smtp.writetimeout": 10000
+
+server:
+  port: ${PORT:8080}
+
+app:
+  jwt:
+    # gere um secret forte: openssl rand -base64 64 (mínimo 32 bytes). O JwtService RECUSA
+    # este placeholder em qualquer ambiente sem o perfil dev ou test ativo explicitamente.
+    secret: ${JWT_SECRET:troque-este-secret-em-producao-com-uma-chave-de-64-bytes-no-minimo!!}
+    # 24h (antes eram 7 dias). Override por ambiente: JWT_EXPIRATION_MS (para teste/domingo).
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
   smtp:
     # espelho completo de spring.mail.* (host/from/user/password) para o MailConfig decidir
     # o transporte: incompleto é transporte de log em dev/test e RECUSA do boot em prod

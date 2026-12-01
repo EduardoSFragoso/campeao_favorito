@@ -93,7 +93,8 @@ public class VerificacaoEmailService {
             "Campeões Favoritos — confirme seu e-mail",
             "Olá,\n\nConfirme seu cadastro no link abaixo (válido por 24 horas):\n\n"
                 + ORIGEM_FRONTEND
-                + "/campeao_favorito/verificar?token="
+                // #/ é a rota com hash do frontend (withHashLocation) — sem ele, 404 no Pages
+                + "/campeao_favorito/#/verificar?token="
                 + cru
                 + "\n\nSe você não criou esta conta, ignore este e-mail.\n");
       } catch (RuntimeException e) {

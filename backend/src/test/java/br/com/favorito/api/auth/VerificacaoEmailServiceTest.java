@@ -73,6 +73,24 @@ class VerificacaoEmailServiceTest {
     return m.group(1);
   }
 
+  /**
+   * O frontend usa rotas COM HASH (withHashLocation): o link do e-mail precisa do {@code #/} antes
+   * de {@code verificar} — sem ele o GitHub Pages responde 404 e o usuário não confirma. Falha no
+   * código antigo, que montava {@code /campeao_favorito/verificar?token=} (sem o {@code #/}).
+   */
+  @Test
+  @DisplayName("o link do e-mail tem o #/ da rota hash: /campeao_favorito/#/verificar?token=")
+  void linkContemRotaComHash() {
+    var captura = org.mockito.ArgumentCaptor.forClass(String.class);
+    service.criar(user(1L, "ana@exemplo.dev", false));
+    verify(email).enviar(any(), any(), captura.capture());
+    String corpo = captura.getValue();
+    String cru = tokenSalvoExtraidoDoLink();
+    org.junit.jupiter.api.Assertions.assertTrue(
+        corpo.contains("/campeao_favorito/#/verificar?token=" + cru),
+        "link SEM o #/ do roteador (withHashLocation) → 404 no GitHub Pages. Corpo:\n" + corpo);
+  }
+
   @Test
   @DisplayName("criar salva SÓ o hash do token e envia link de 24h; envio que falha não derruba")
   void criarSalvaHashEEnviaLink() {

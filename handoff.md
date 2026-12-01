@@ -175,6 +175,10 @@ sudo systemctl restart campeao-favorito
   ingress/security list, procurar as outras máquinas que compartilham a mesma lista; depois da
   mudança, validar com `curl` externo e conferir o `monitor.yml` (`workflow_dispatch` para
   testar na hora).
+- **`spring.mail.*` precisa ficar sob `spring:`** (não dentro de `app:`): indentado em `app:`
+  virava `app.mail.*`, o autoconfig não achava `spring.mail.host`, o `JavaMailSender` não era
+  criado e o boot com SMTP completo em prod morria em `MailConfig` (apanhado pelo teste
+  `applicationYmlRealMontaOJavaMailSender`, que carrega o yml REAL com as 5 variáveis SMTP).
 - **JwtAuthFilter em dobro**: se o filtro ficar como bean solto (`@Component`) registrado
   também como servlet filter, no MockMvc ele pode rodar ANTES do proxy de segurança — o
   `OncePerRequestFilter` marca "já filtrado", a cópia interna da cadeia pula, o
@@ -289,7 +293,9 @@ Priorizadas — da mais urgente para a menos:
   5/min por IP), transporte configurável (`LogEmailEnviador` sem `SMTP_HOST` — link no log,
   `SmtpEmailEnvio` com as vars no EnvironmentFile da VM) e frontend: cadastro não loga mais
   (mostra a orientação e volta ao login), login 403 exibe a mensagem do corpo e a rota
-  `/verificar?token=` confirma pelo link e aponta para o login. A enumeração do `/register`
+  `/verificar?token=` confirma pelo link e aponta para o login — o link do e-mail usa a rota
+  COM HASH do frontend: `https://eduardosfragoso.github.io/campeao_favorito/#/verificar?token=…`
+  (sem o `#/` o Pages responde 404). A enumeração do `/register`
   continua mitigada só pelo rate limit (ver pendência 5).
 
 - CSP via `<meta>` no `index.html` (o Pages não dá header HTTP): img-src com Data Dragon e

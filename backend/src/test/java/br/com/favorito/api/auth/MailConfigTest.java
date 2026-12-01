@@ -169,4 +169,50 @@ class MailConfigTest {
       }
     });
   }
+
+  /**
+   * O application.yml REAL, com as 5 variáveis SMTP da VM, tem de montar o SMTP inteiro: o
+   * autoconfig cria o JavaMailSender (exige {@code spring.mail.host} — NÃO {@code app.mail.*}) e o
+   * MailConfig escolhe o transporte SMTP. Falha no código antigo, em que o bloco {@code mail:}
+   * estava indentado dentro de {@code app:} (virava {@code app.mail.*}, invisível ao autoconfig, e
+   * o JavaMailSender nem existia — em prod completo o boot morria).
+   */
+  @Test
+  @DisplayName("application.yml real + 5 variáveis SMTP: JavaMailSender criado com host/required")
+  void applicationYmlRealMontaOJavaMailSender() {
+    new ApplicationContextRunner()
+        .withInitializer(
+            new org.springframework.boot.test.context.ConfigDataApplicationContextInitializer())
+        .withUserConfiguration(Config.class)
+        .withConfiguration(
+            org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration.class))
+        .withPropertyValues(
+            "SMTP_HOST=smtp.exemplo.dev",
+            "SMTP_PORT=587",
+            "SMTP_USER=app@exemplo.dev",
+            "SMTP_PASSWORD=senha-app",
+            "SMTP_FROM=campeoes@exemplo.dev")
+        .run(ctx -> {
+          var falha = ctx.getStartupFailure();
+          if (falha != null) {
+            throw new IllegalStateException("contexto não subiu", falha);
+          }
+          var sender =
+              (org.springframework.mail.javamail.JavaMailSenderImpl)
+                  ctx.getBean(JavaMailSender.class);
+          org.junit.jupiter.api.Assertions.assertEquals(
+              "smtp.exemplo.dev", sender.getHost(), "spring.mail.host lido do yml");
+          org.junit.jupiter.api.Assertions.assertEquals(
+              "app@exemplo.dev", sender.getUsername(), "spring.mail.username lido do yml");
+          org.junit.jupiter.api.Assertions.assertEquals(
+              "true",
+              sender.getJavaMailProperties().getProperty("mail.smtp.starttls.required"),
+              "starttls.required lido do yml");
+          assertInstanceOf(
+              SmtpEmailEnvio.class,
+              ctx.getBean(EmailEnviador.class),
+              "SMTP completo → transporte SMTP real");
+        });
+  }
 }

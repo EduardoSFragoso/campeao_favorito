@@ -216,50 +216,48 @@ Cada linha em uma frase; branch/main sempre pelo fluxo PR → Rebase and merge.
 
 Priorizadas — da mais urgente para a menos:
 
-1. **Deploy do backend na VM (PR 89)** — na VM ainda corre um jar anterior aos PRs 71–87.
-   Checklist em ordem (aplicação é AÇÃO DO DONO; o agente só sugere comandos de leitura):
-   a. **Backup**: rodar o workflow de backup MANUALMENTE e confirmar verde antes de tocar em
-      qualquer coisa.
-   b. **Ensaio das migrações V2 (`verificacao_email`) e V3 (`users.token_ver`) numa BRANCH do
-      Neon** criada a partir da produção — nunca direto na produção. Rodar `./mvnw -B verify`
-      (ou subir o jar novo) apontando `DB_URL` para a branch, registrar resultado; testar
-      explicitamente o cenário de rollback abaixo.
-   c. **Env da VM** (`/etc/campeao-favorito.env`, só os NOMES aqui — valores quem cria o dono):
-      `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Sem eles o perfil
-      `prod` agora RECUSA o boot — intencional (`MailConfig`).
-   d. **Trocar o jar e reiniciar** e validar em ordem: cadastro → e-mail recebido → link de
-      verificação → login → logout (logout revoga; novo login precisa funcionar).
-   e. **AVISOS**: todas as sessões ativas CAEM no primeiro boot pós-PR 87 (tokens antigos não
-      têm o claim `ver` — todo mundo loga de novo). O **rollback do jar NÃO é só** restaurar o
-      `app.jar.bak`: com migrações aplicadas (V2, V3) que o jar antigo não conhece, o Flyway
-      **pode não subir ou subir com aviso — o ensaio na branch do Neon decide** (rodar o jar
-      antigo contra a branch que já tem V2/V3 e observar o comportamento). Plano real de
-      rollback: **restaurar o banco para um ponto anterior (backup do item a) ou corrigir
-      adiante com um jar novo**.
-2. **Chave de produção pessoal da Riot** — com ela o elo ranqueado volta a ser exibido (o
+1. **Chave de produção pessoal da Riot** — com ela o elo ranqueado volta a ser exibido (o
    degrade já está pronto). Rascunho em `docs/riot-personal-key-application.md`; passos do
    pedido no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 5 (ação do dono no portal).
-3. **Qualquer CDN/proxy novo na frente da API** — reavaliar a sobrescrita de
+2. **Qualquer CDN/proxy novo na frente da API** — reavaliar a sobrescrita de
    `X-Forwarded-For`/`Forwarded` do vhost e a strategy `framework` (os rate limits por IP —
    login e register — dependem disso). Nota "quando revisar" no
    [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
-4. **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito; nota
+3. **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito; nota
    "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
-5. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
+4. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
    E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML) exige ensaio em
    branch do Neon e confirmação do dono antes de qualquer troca no env da VM.
-6. **JWT: sem refresh token (opção B)** — restante da mitigação do antigo "7 dias sem
-   revogação". Alívio já na main (PR 87): expiração de 24h (override `JWT_EXPIRATION_MS`) e
-   revogação server-side por `token_ver` (logout real em `POST /api/auth/logout`). O
-   contratado pelo dono é implementar **B** numa branch `alt-main` (branchar da main DEPOIS
-   do merge do 87): refresh token com tabela própria, endpoint e renovação silenciosa no
-   interceptor. Plano simplificado deve ser apresentado ao dono antes.
-6. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
+5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,
     fora do repositório).
+6. **Alt-main (refresh token, opção B) é SÓ ALTERNATIVA** — a implementação (tabela própria,
+   endpoint com rotação e renovação silenciosa no interceptor) ficou na `alt-main`, que tem
+   problemas conhecidos e NÃO é candidata a substituir a main sem trabalho extra:
+   a. a detecção de reuso de refresh token precisa de rollback/revisão;
+   b. `/api/auth/refresh` sem rate limit;
+   c. sem limpeza/rotação de tokens antigos (tabela só cresce);
+   d. múltiplas abas não foram tratadas (cada aba disputando a rotação pode derrubar sessão).
+   A mitigação que está na MAIN (PR 87: JWT de 24h + revogação por `token_ver`) continua o
+   estado oficial.
+7. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
+   a. o log de falha de envio (`VerificacaoEmailService.dispararEnvio`) grava o E-MAIL do
+      destinatário — trocar pelo id do usuário (menos dado pessoal em log);
+   b. o deploy (`deploy-gh-pages.yml`) não valida `API_URL` antes de substituir na CSP —
+      falta conferir o valor (não vazio/URL https) e falhar cedo;
+   c. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
+      descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
+      expirar — aceitável, mas documentado;
+   d. `ForwardedHeaderFilter` está marcado para remoção no Spring Boot (avisos de compilação
+      nos testes) — migrar para o substituto antes da versão que o remover.
 
 ## Pendências resolvidas (arquivo)
+
+- **Deploy do backend na VM (PRs 89 e 93)** — FEITO e validado de ponta a ponta pelo dono:
+  cadastro, e-mail de verificação entregue via Gmail SMTP, link de verificação (rota com
+  hash) e login. Rollback do jar validado pelo `app.jar.bak`. O checklist de deploy viveu
+  aqui; o jar em produção cobre os PRs 71–93.
 
 - **JWT de 7 dias sem revogação — opções A + C** (decisão do dono "A + C na main, B na
   alt-main"; PR 87): **A** expiração cai para 24h (`app.jwt.expiration-ms`,

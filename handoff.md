@@ -257,7 +257,13 @@ Priorizadas — da mais urgente para a menos:
 - **Deploy do backend na VM (PRs 89 e 93)** — FEITO e validado de ponta a ponta pelo dono:
   cadastro, e-mail de verificação entregue via Gmail SMTP, link de verificação (rota com
   hash) e login. Rollback do jar validado pelo `app.jar.bak`. O checklist de deploy viveu
-  aqui; o jar em produção cobre os PRs 71–93.
+  aqui; o jar em produção cobre os PRs 71–94.
+
+  **Resultado do ensaio de rollback** (jar anterior contra banco JÁ migrado — V2 e V3
+  aplicadas): o jar antigo SOBE normalmente, então **voltar o `app.jar.bak` NÃO exige
+  restaurar o banco**. Ressalvas do vai-e-vem: contas criadas pelo jar antigo durante um
+  rollback ficam SEM verificação registrada quando o jar novo voltar; e, no primeiro boot do
+  jar novo, TODAS as sessões caem (tokens emitidos pelo jar antigo não têm o claim `ver`).
 
 - **JWT de 7 dias sem revogação — opções A + C** (decisão do dono "A + C na main, B na
   alt-main"; PR 87): **A** expiração cai para 24h (`app.jwt.expiration-ms`,

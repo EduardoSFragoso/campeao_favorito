@@ -242,17 +242,23 @@ Priorizadas — da mais urgente para a menos:
    A mitigação que está na MAIN (PR 87: JWT de 24h + revogação por `token_ver`) continua o
    estado oficial.
 7. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
-   a. o log de falha de envio (`VerificacaoEmailService.dispararEnvio`) grava o E-MAIL do
-      destinatário — trocar pelo id do usuário (menos dado pessoal em log);
-   b. o deploy (`deploy-gh-pages.yml`) não valida `API_URL` antes de substituir na CSP —
+   a. o deploy (`deploy-gh-pages.yml`) não valida `API_URL` antes de substituir na CSP —
       falta conferir o valor (não vazio/URL https) e falhar cedo;
-   c. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
+   b. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
       descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
       expirar — aceitável, mas documentado;
-   d. `ForwardedHeaderFilter` está marcado para remoção no Spring Boot (avisos de compilação
+   c. `ForwardedHeaderFilter` está marcado para remoção no Spring Boot (avisos de compilação
       nos testes) — migrar para o substituto antes da versão que o remover.
 
 ## Pendências resolvidas (arquivo)
+
+- **Log de falha de envio sem e-mail do destinatário** (PR 97): o
+  `VerificacaoEmailService.dispararEnvio` gravava o ENDEREÇO (e a exceção, com pilha, podia
+  trazê-lo) — agora loga só o id do usuário e o nome da classe da exceção, sem mensagem nem
+  pilha. Prova: `VerificacaoEmailServiceTest.logDeFalhaNaoGravaEndereco` (ListAppender; falha
+  com exceção contendo o e-mail e nenhuma linha o contém). OUTRO log que grava e-mail, listado
+  e NÃO alterado: `LogEmailEnviador` (destino MASCARADO + corpo completo com o link/token) — é
+  o transporte de log por design, só ativo sem SMTP_HOST.
 
 - **Deploy do backend na VM (PRs 89 e 93)** — FEITO e validado de ponta a ponta pelo dono:
   cadastro, e-mail de verificação entregue via Gmail SMTP, link de verificação (rota com

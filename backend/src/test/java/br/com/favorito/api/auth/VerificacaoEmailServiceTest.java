@@ -120,6 +120,52 @@ class VerificacaoEmailServiceTest {
     assertDoesNotThrow(() -> service.criar(user(2L, "b@exemplo.dev", false)));
   }
 
+  /**
+   * O log de falha de envio NÃO pode gravar o endereço do destinatário (dado pessoal em log
+   * permanente) nem a mensagem/pilha da exceção, que pode carregar o endereço. Só id do usuário e
+   * nome da classe da exceção. Falha no código antigo, que logava {@code destino} (e passava a
+   * exceção, com pilha, ao log).
+   */
+  @Test
+  @DisplayName("falha de envio loga SÓ id/classe — o endereço NÃO aparece em nenhuma linha")
+  void logDeFalhaNaoGravaEndereco() {
+    String emailTeste = "alvo@privado.dev";
+    ch.qos.logback.classic.Logger logback =
+        (ch.qos.logback.classic.Logger)
+            org.slf4j.LoggerFactory.getLogger(VerificacaoEmailService.class);
+    var appender =
+        new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+    appender.start();
+    logback.addAppender(appender);
+    try {
+      EmailEnviador quebrado =
+          (destino, assunto, corpo) -> {
+            throw new IllegalStateException("SMTP recusou a caixa " + emailTeste);
+          };
+      VerificacaoEmailService local =
+          new VerificacaoEmailService(tokens, users, quebrado, Runnable::run);
+
+      assertDoesNotThrow(() -> local.criar(user(7L, emailTeste, false)));
+
+      var linhas =
+          appender.list.stream()
+              .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+              .toList();
+      org.junit.jupiter.api.Assertions.assertFalse(
+          linhas.isEmpty(), "a falha de envio deveria ter gerado ALGUMA linha de log");
+      org.junit.jupiter.api.Assertions.assertFalse(
+          linhas.stream().anyMatch(linha -> linha.contains(emailTeste)),
+          "e-mail do destinatário vazou no log: " + linhas);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          linhas.stream()
+              .anyMatch(linha -> linha.contains("7") && linha.contains("IllegalStateException")),
+          "log deve registrar o id do usuário e a classe da exceção: " + linhas);
+    } finally {
+      logback.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
   @Test
   @DisplayName("verificar: token válido marca o usuário verificado e o pedido como usado")
   void verificarTokenValido() {

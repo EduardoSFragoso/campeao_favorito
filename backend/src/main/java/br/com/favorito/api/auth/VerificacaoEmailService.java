@@ -75,17 +75,17 @@ public class VerificacaoEmailService {
           new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-              dispararEnvio(user.getEmail(), cru);
+              dispararEnvio(user.getId(), user.getEmail(), cru);
             }
           });
     } else {
       // fora de transação (não há commit a esperar): manda já, ainda assim assíncrono
-      dispararEnvio(user.getEmail(), cru);
+      dispararEnvio(user.getId(), user.getEmail(), cru);
     }
   }
 
   /** Envia em thread própria; SMTP lento/caído NUNCA segura nem derruba a resposta HTTP. */
-  private void dispararEnvio(String destino, String cru) {
+  private void dispararEnvio(Long userId, String destino, String cru) {
     emailExecutor.execute(() -> {
       try {
         email.enviar(
@@ -98,8 +98,12 @@ public class VerificacaoEmailService {
                 + cru
                 + "\n\nSe você não criou esta conta, ignore este e-mail.\n");
       } catch (RuntimeException e) {
-        // sem detalhes do corpo da falha no log do client — o token gravado segue válido por 24h
-        log.error("Falha ao enviar e-mail de verificação para {}", destino, e);
+        // log mínimo: id do usuário e classe da exceção — sem o endereço nem a mensagem/pilha
+        // (podem carregar o destinatário); o token gravado segue válido por 24h
+        log.error(
+            "Falha ao enviar e-mail de verificação para o usuário {} ({})",
+            userId,
+            e.getClass().getSimpleName());
       }
     });
   }

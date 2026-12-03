@@ -1,13 +1,13 @@
 # Perfil de produção (VM Oracle): ativar com SPRING_PROFILES_ACTIVE=prod
 # (única linha nova no EnvironmentFile=/etc/campeao-favorito.env do systemd)
 
-# nginx na frente: acredita em X-Forwarded-For/Proto (setado pelo proxy) —
-# é o que faz getRemoteAddr() devolver o IP do cliente e não o 127.0.0.1 do proxy
+# nginx na frente: X-Forwarded-For/Proto do proxy vale (RemoteIpValve — ver application.yml;
+# internal-proxies restrito ao loopback, Forwarded RFC 7239 ignorado). getRemoteAddr() devolve
+# o IP do cliente e não o 127.0.0.1 do proxy.
 server:
   # escuta só no loopback: atrás do nginx, nada precisa do 8080 na rede;
   # endereçável de fora mesmo que a Security List da Oracle um dia mude
   address: 127.0.0.1
-  forward-headers-strategy: framework
 
 springdoc:
   api-docs:

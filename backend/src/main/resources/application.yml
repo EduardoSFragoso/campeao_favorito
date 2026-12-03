@@ -40,6 +40,16 @@ spring:
 
 server:
   port: ${PORT:8080}
+  # nginx na frente: IP real do cliente via X-Forwarded-For/Proto. NATIVE usa o RemoteIpValve
+  # do Tomcat (o FRAMEWORK usava o ForwardedHeaderFilter, marcado para remoção no Spring Boot).
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      # SÓ o loopback é proxy de confiança (o nginx roda na mesma VM e SOBRESCREVE
+      # X-Forwarded-For com $remote_addr e zera Forwarded). Requisições de fora não são
+      # consideradas proxies: headers forjados — e o Forwarded (RFC 7239) — NÃO são obedecidos.
+      internal-proxies: "127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1"
+      protocol-header: X-Forwarded-Proto
 
 app:
   jwt:

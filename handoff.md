@@ -246,11 +246,25 @@ Priorizadas — da mais urgente para a menos:
       falta conferir o valor (não vazio/URL https) e falhar cedo;
    b. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
       descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
-      expirar — aceitável, mas documentado;
-   c. `ForwardedHeaderFilter` está marcado para remoção no Spring Boot (avisos de compilação
-      nos testes) — migrar para o substituto antes da versão que o remover.
+      expirar — aceitável, mas documentado.
 
 ## Pendências resolvidas (arquivo)
+
+- **Forwarded headers: strategy FRAMEWORK → NATIVE** (RemoteIpValve do Tomcat): o
+  `ForwardedHeaderFilter` (usado pela strategy `framework`) está marcado para remoção no Spring
+  Boot. Config em `application.yml` (todos os perfis): `forward-headers-strategy: native` com
+  `server.tomcat.remoteip.internal-proxies` restrito ao LOOPBACK (`127.0.0.1|::1`) e
+  `protocol-header: X-Forwarded-Proto` — o nginx roda na mesma VM, sobrescreve
+  `X-Forwarded-For` com `$remote_addr` e zera `Forwarded`; requisições de fora não são
+  consideradas proxies. Cobertura nova em servidor real (`ForwardHeadersNativoIntegracaoTest`,
+  `@SpringBootTest(RANDOM_PORT)` + Postgres como o smoke test): XFF do loopback define o bucket
+  do rate limit; `Forwarded: for=` forjado NÃO renova o bucket; sem header, bucket do cliente
+  real; cadeia multi-hop vale o primeiro NÃO-confiável da DIREITA (mudou do filtro antigo, que
+  pegava o primeiro da esquerda — cadeia assim não ocorre atrás do nginx único). NOTA honesta:
+  no código anterior o `Forwarded` forjado JÁ era ignorado em servidor real — o Boot 4 usa
+  `server.request.header.forwarded.naming: X_FORWARDED` por padrão; os testes antigos só viam
+  o contrário porque registravam o filtro do spring-web À MÃO no MockMvc. **Pós-deploy: o dono
+  repete o teste das 12 tentativas com IP forjado contra a produção.**
 
 - **Log de falha de envio sem e-mail do destinatário** (PR 97): o
   `VerificacaoEmailService.dispararEnvio` gravava o ENDEREÇO (e a exceção, com pilha, podia

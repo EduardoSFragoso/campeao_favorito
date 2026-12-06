@@ -67,12 +67,18 @@ CREATE ROLE campeao_migrador LOGIN PASSWORD '<SENHA_FORTE_NO_ENV_DA_VM>';
   `/etc/campeao-favorito.env` da VM (nomes sugeridos: `FLYWAY_USER`, `FLYWAY_PASSWORD`).
 - Nunca colar a senha em log, chat ou ticket.
 
-### 3.2 Transferir a propriedade dos objetos ⚠️
+### 3.2 Propriedade, grants e CREATE numa ÚNICA transação ⚠️
 
-Gerar e executar um `ALTER ... OWNER TO` por objeto (explícito e revisável):
+⚠️ Os passos (a)–(d), detalhados em 3.3–3.5, rodam em UMA transação só (`BEGIN` …
+`COMMIT`). Motivo: o `OWNER TO` tira de `campeao_app` as permissões IMPLÍCITAS de dono
+no mesmo instante — fora de transação, entre o `ALTER` e os `GRANT` seguintes haveria
+uma janela REAL de `permission denied` para a aplicação em produção. Dentro da
+transação, as outras sessões (incluída a app) seguem vendo o estado de antes até o
+`COMMIT`; se qualquer passo falhar, nada é aplicado.
+
+Prévia (fora da transação, só para conferir a lista de objetos que serão tocados):
 
 ```sql
--- Gera os comandos; conferir a lista antes de executar
 SELECT format('ALTER TABLE public.%I OWNER TO campeao_migrador;', tablename)
 FROM pg_tables WHERE schemaname = 'public' AND tableowner = 'campeao_app';
 
@@ -80,41 +86,70 @@ SELECT format('ALTER SEQUENCE public.%I OWNER TO campeao_migrador;', sequencenam
 FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner = 'campeao_app';
 ```
 
-Inclui necessariamente `flyway_schema_history` (é uma tabela como as outras). A tabela
-`favorites` referência `users` por FK — trocar o dono não mexe nas constraints, mas o
-ensaio (seção 5) é quem confirma.
-
-### 3.3 GRANTs de runtime ⚠️
+A transação em si (copiar inteira; inclui necessariamente `flyway_schema_history`,
+que é uma tabela como as outras):
 
 ```sql
+BEGIN;
+
+-- (a) propriedade de tabelas e sequências → campeao_migrador
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT tablename FROM pg_tables
+           WHERE schemaname = 'public' AND tableowner = 'campeao_app'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I OWNER TO campeao_migrador', r.tablename);
+  END LOOP;
+  FOR r IN SELECT sequencename FROM pg_sequences
+           WHERE schemaname = 'public' AND sequenceowner = 'campeao_app'
+  LOOP
+    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO campeao_migrador',
+                   r.sequencename);
+  END LOOP;
+END
+$$;
+
+-- (b) grants de runtime (DML) + fechar o histórico do Flyway
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO campeao_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO campeao_app;
-```
+-- a app não usa o histórico do Flyway: revogar o DML que o grant acima lhe deu
+REVOKE ALL ON public.flyway_schema_history FROM campeao_app;
 
-Nota: o `GRANT ... ON ALL TABLES` inclui `flyway_schema_history` (a app recebe DML sobre
-ela, mas nenhum código a toca). Se o dono preferir endurecer mais, excluir essa tabela
-do grant é possível com grants por tabela — o ensaio não exige; ficou como opção.
-
-### 3.4 Objetos FUTUROS criados pelo migrador ⚠️
-
-Para a próxima migração (V4+) já nascer acessível à app sem novo grant manual:
-
-```sql
+-- (c) objetos FUTUROS criados pelo migrador já nascem acessíveis à app
 ALTER DEFAULT PRIVILEGES FOR ROLE campeao_migrador IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO campeao_app;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE campeao_migrador IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO campeao_app;
-```
 
-### 3.5 Fechar o CREATE da app ⚠️
-
-```sql
+-- (d) fechar o CREATE da app
 REVOKE CREATE ON SCHEMA public FROM campeao_app;
+
+COMMIT;
 ```
 
+A tabela `favorites` referência `users` por FK — trocar o dono não mexe nas
+constraints, mas o ensaio (seção 5) é quem confirma.
+
+### 3.3 Detalhe do passo (b): grants de runtime e o histórico do Flyway
+
+O `GRANT ... ON ALL TABLES` daria DML à app até sobre `flyway_schema_history`; como a
+aplicação nunca toca no histórico (só o Flyway, via `campeao_migrador`), o passo (b)
+termina com `REVOKE ALL ON public.flyway_schema_history FROM campeao_app;` — o
+histórico fica acessível apenas ao dono (`campeao_migrador`).
+
+### 3.4 Detalhe do passo (c): objetos futuros
+
+Os `ALTER DEFAULT PRIVILEGES FOR ROLE campeao_migrador` fazem as tabelas e sequências
+que as próximas migrações (V4+) criarem já nascerem acessíveis à app, sem grant manual
+a cada migração.
+
+### 3.5 Detalhe do passo (d): fechar o CREATE da app
+
+O `REVOKE CREATE ON SCHEMA public FROM campeao_app;` encerra o DDL da role de runtime.
 Se a role tiver o direito via memória de grupo (não é o caso hoje), conferir com
-`\du`/`pg_auth_members` antes. Depois do revoke, repetir a checagem de 3.0:
+`\du`/`pg_auth_members` antes. Depois do `COMMIT`, repetir a checagem de 3.0:
 `has_schema_privilege('campeao_app', 'public', 'CREATE')` deve dar `false`.
 
 ### 3.6 Verificações DEPOIS (leitura)
@@ -122,21 +157,27 @@ Se a role tiver o direito via memória de grupo (não é o caso hoje), conferir 
 Repetir os quatro blocos de 3.0. Espera-se:
 
 - `tableowner`/`sequenceowner` = `campeao_migrador` para todos os objetos;
-- `role_table_grants` de `campeao_app` = só `SELECT/INSERT/UPDATE/DELETE` (sem nada de
-  DDL — DDL nunca aparece em `role_table_grants`, a checagem de `CREATE` é a de schema);
+- `role_table_grants` de `campeao_app` = só `SELECT/INSERT/UPDATE/DELETE` nas tabelas de
+  dados, e `flyway_schema_history` NÃO aparece (o `REVOKE ALL` do passo (b) a tirou);
 - `has_schema_privilege('campeao_app', 'public', 'CREATE')` = `false`.
 
 ## 4. Mudança de código/config (DESCRITO, não implementado)
 
-- **`backend/src/main/resources/application.yml`**: definir
+- **`backend/src/main/resources/application-prod.yml`** (SÓ no perfil prod): definir
   `spring.flyway.user: ${FLYWAY_USER}` e `spring.flyway.password: ${FLYWAY_PASSWORD}`
   (e `spring.flyway.url` só se um dia o migrador usar outra rota de conexão; hoje o
   default herda o datasource). O `spring.datasource.username/password` continua a
   `campeao_app` — é o runtime.
+- **Por que NÃO no `application.yml`**: se a propriedade existir no YAML de todos os
+  perfis, o valor precisa de um default (`${FLYWAY_USER:}` para não quebrar o boot em
+  dev/CI) — e aí, em dev/CI, o Spring Boot lê `spring.flyway.user` PRESENTE (ainda que
+  vazio) e cria um **datasource dedicado para o Flyway** em vez de herdar o datasource
+  da app, com url vazia: o Flyway quebra em dev/CI. No perfil prod isso não acontece
+  porque lá as variáveis SEMPRE estarão definidas no env da VM.
 - **VM**: acrescentar `FLYWAY_USER` e `FLYWAY_PASSWORD` ao
   `/etc/campeao-favorito.env` (permissão 600), antes do deploy do jar novo.
-- Em dev/test nada muda: sem as variáveis, o Flyway continua usando as credenciais do
-  datasource (perfil local/CI tem uma role só).
+- Em dev/test nada muda: sem a propriedade em `application.yml`, o Flyway continua
+  usando as credenciais do datasource (perfil local/CI tem uma role só).
 - O jar ATUAL ignora `FLYWAY_*`; por isso a ordem de deploy da seção 6 é segura
   (variáveis podem entrar na VM antes do jar).
 
@@ -147,6 +188,24 @@ algumas horas). Conferir na branch se as roles existem (elas vêm do ponto de cr
 redefinir senhas das roles se a branch não as trouxer — comportamento a confirmar na
 hora, no console do Neon. Rodar o SQL da seção 3 INTEIRO na branch (sem tocar
 produção) e depois:
+
+**Risco conhecido do ensaio — `ALTER ... OWNER TO` pode falhar por pertencimento de
+role.** O Postgres exige que quem executa o `ALTER ... OWNER TO campeao_migrador`
+consiga `SET ROLE campeao_migrador`; na prática, no Neon, o erro documentado é
+`must be able to set role for object` ou `must be owner of table ...`. Saída
+documentada: `GRANT` TEMPORÁRIO da role alvo para a role executora, revertido logo
+depois da transação:
+
+```sql
+-- antes da transação (para a role executora poder assumir a alvo)
+GRANT campeao_migrador TO <ROLE_EXECUTORA>;
+-- ... roda a transação de 3.2 ...
+-- depois do COMMIT (higiene: desfazer o membership)
+REVOKE campeao_migrador FROM <ROLE_EXECUTORA>;
+```
+
+Se o `OWNER TO` falhar por outra razão (não pertencimento), NÃO improvisar: registrar
+o erro no `handoff.md` e reavaliar o plano.
 
 1. Subir a aplicação **contra a branch** apontando `DATABASE_URL` para ela, com
    datasource `campeao_app` e `FLYWAY_USER=campeao_migrador` → a app sobe e o health
@@ -171,10 +230,13 @@ resultado no `handoff.md` e reavaliar o plano.
 
 1. **Backup manual**: rodar `backup-neon.yml` (_Run workflow_) e confirmar verde + validar
    o artifact — é o ponto de restauração do rollback.
-2. ⚠️ **SQL da seção 3 em produção** (3.1 → 3.6, com as verificações de leitura antes e
-   depois). Entre 3.2 e 3.3 há uma janela curta em que a app é dona de nada — rodar os
-   blocos em sequência, sem pausa longa, e a app continua funcionando (DML não depende de
-   ser dono; o único `REVOKE` é o de `CREATE`, que a app não usa em runtime).
+2. ⚠️ **SQL da seção 3 em produção** (3.1, depois a transação única de 3.2, com as
+   verificações de leitura antes e depois). O bloco 3.2–3.5 roda em UMA transação
+   (`BEGIN` … `COMMIT`) OBRIGATORIAMENTE: o `OWNER TO` tira de `campeao_app` as
+   permissões implícitas de dono no mesmo instante, então FORA de transação haveria
+   uma janela REAL de `permission denied` para a aplicação entre o `ALTER` e os
+   `GRANT`. Na transação, as outras sessões seguem vendo o estado de antes até o
+   `COMMIT` — e qualquer falha desfaz tudo.
 3. ⚠️ **Variáveis na VM antes do jar**: acrescentar `FLYWAY_USER`/`FLYWAY_PASSWORD` ao
    env do systemd. O jar atual ignora — sem efeito até o passo 4.
 4. ⚠️ **Trocar o jar** (procedimento de `docs/auditoria-infra.md`/handoff: `app.jar.bak`
@@ -189,7 +251,8 @@ Inverter a propriedade e as variáveis:
 1. Trocar o jar de volta (`app.jar.bak`) — o jar antigo não conhece `FLYWAY_*` e o
    Flyway volta a rodar como o usuário do datasource.
 2. ⚠️ Reverter a propriedade ANTES de reiniciar (senão a próxima migração do jar antigo
-   falha por falta de DDL):
+   falha por falta de DDL). O mesmo risco de pertencimento de role da seção 5 vale
+   aqui — use o `GRANT` temporário se o `OWNER TO` recusar:
 
    ```sql
    SELECT format('ALTER TABLE public.%I OWNER TO campeao_app;', tablename)

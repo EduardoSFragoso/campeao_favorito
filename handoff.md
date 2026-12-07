@@ -227,7 +227,10 @@ Priorizadas — da mais urgente para a menos:
    "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
 4. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
    E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML) exige ensaio em
-   branch do Neon e confirmação do dono antes de qualquer troca no env da VM.
+   branch do Neon e confirmação do dono antes de qualquer troca no env da VM. **Plano completo
+   pronto para revisão em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md)** (SQL em
+   ordem com verificações, ensaio obrigatório em branch com auto-delete, rollback e ordem de
+   deploy) — NADA foi aplicado: sem SQL em produção/branch e sem mudança de código/config.
 5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,

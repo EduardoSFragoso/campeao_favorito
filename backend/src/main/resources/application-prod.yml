@@ -9,6 +9,16 @@ server:
   # endereçável de fora mesmo que a Security List da Oracle um dia mude
   address: 127.0.0.1
 
+spring:
+  flyway:
+    # Credenciais PRÓPRIAS do Flyway (role campeao_migrador — docs/separacao-roles-neon.md, seção 4),
+    # distintas do datasource da app (campeao_app). SEM default: se faltarem no env da VM, o boot
+    # falha (fail fast) em vez de subir o Flyway com a role de runtime. NÃO mover para o
+    # application.yml: com default vazio (${FLYWAY_USER:}) em dev/CI, o Spring leria a propriedade
+    # PRESENTE e criaria um datasource dedicado ao Flyway (url vazia) em vez de herdar o da app.
+    user: ${FLYWAY_USER}
+    password: ${FLYWAY_PASSWORD}
+
 springdoc:
   api-docs:
     enabled: false

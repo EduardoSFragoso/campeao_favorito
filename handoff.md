@@ -47,6 +47,15 @@ sudo mv /opt/campeao-favorito/app.jar.bak /opt/campeao-favorito/app.jar
 sudo systemctl restart campeao-favorito
 ```
 
+Variáveis novas do perfil prod (application-prod.yml): `FLYWAY_USER` e `FLYWAY_PASSWORD` —
+credenciais PRÓPRIAS do Flyway (só os nomes aqui; valores nunca versionados). TRANSIÇÃO SEGURA:
+entrar primeiro na VM com os MESMOS valores de `DB_USER`/`DB_PASSWORD` (campeao_app) — o jar
+novo sobe idêntico ao atual; só depois do ensaio em branch do Neon e da transferência de
+propriedade (plano em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md)) passam a
+apontar para `campeao_migrador`. Sem as variáveis, o boot em prod FALHA (sem default). NÃO
+definir `spring.flyway.user` no application.yml: com default vazio em dev/CI, o Spring cria um
+datasource dedicado ao Flyway em vez de herdar o da app.
+
 ## Contratos que não podem quebrar
 
 - **Autorização**: tudo atrás de JWT exceto `/api/auth/**`, `/api/health`, `/error` e os endpoints

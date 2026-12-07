@@ -27,11 +27,26 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       # URL do backend em produção vem da variável de repositório API_URL
-      # (Settings → Secrets and variables → Actions → Variables)
+      # (Settings → Secrets and variables → Actions → Variables). A variável NUNCA é
+      # interpolada direto no `run:` — passa por `env:` e é validada antes de usar,
+      # para que um valor malformado falhe cedo em vez de vazar para o sed/heredoc.
+      - name: Valida API_URL
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [[ "$API_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+            echo "API_URL ok"
+          else
+            echo "API_URL inválida (esperado: só a origem https, sem caminho)"
+            exit 1
+          fi
+
       - name: Escreve config.json de produção
+        env:
+          API_URL: ${{ vars.API_URL }}
         run: |
           cat > frontend/public/config.json <<EOF
-          { "apiUrl": "${{ vars.API_URL }}" }
+          { "apiUrl": "$API_URL" }
           EOF
           cat frontend/public/config.json
 
@@ -39,10 +54,13 @@ jobs:
       # placeholder de dev (o mesmo host do config.json local). O deploy troca pela origem
       # real — se a API mudar de endereço atualize o placeholder do index.html TAMBÉM.
       - name: Substitui a origem da API na CSP do index.html
+        env:
+          API_URL: ${{ vars.API_URL }}
         run: |
           set -euo pipefail
-          sed -i "s|https://147-15-57-6.sslip.io|${{ vars.API_URL }}|g" frontend/src/index.html
-          grep -q "${{ vars.API_URL }}" frontend/src/index.html
+          # Delimitador "|": a API_URL validada é só origem https, nunca contém "|"
+          sed -i "s|https://147-15-57-6.sslip.io|$API_URL|g" frontend/src/index.html
+          grep -q "$API_URL" frontend/src/index.html
 
       - name: Build (base href do subpath do gh-pages)
         working-directory: frontend

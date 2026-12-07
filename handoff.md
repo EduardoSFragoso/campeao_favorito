@@ -227,7 +227,10 @@ Priorizadas — da mais urgente para a menos:
    "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
 4. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
    E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML) exige ensaio em
-   branch do Neon e confirmação do dono antes de qualquer troca no env da VM.
+   branch do Neon e confirmação do dono antes de qualquer troca no env da VM. **Plano completo
+   pronto para revisão em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md)** (SQL em
+   ordem com verificações, ensaio obrigatório em branch com auto-delete, rollback e ordem de
+   deploy) — NADA foi aplicado: sem SQL em produção/branch e sem mudança de código/config.
 5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,
@@ -242,13 +245,19 @@ Priorizadas — da mais urgente para a menos:
    A mitigação que está na MAIN (PR 87: JWT de 24h + revogação por `token_ver`) continua o
    estado oficial.
 7. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
-   a. o deploy (`deploy-gh-pages.yml`) não valida `API_URL` antes de substituir na CSP —
-      falta conferir o valor (não vazio/URL https) e falhar cedo;
-   b. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
+   a. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
       descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
       expirar — aceitável, mas documentado.
 
 ## Pendências resolvidas (arquivo)
+
+- **Validação da `API_URL` no deploy do Pages** (`deploy-gh-pages.yml`): a variável de
+  repositório não é mais interpolada direto no `run:` — passa por `env:` nos passos que a
+  usam e um passo "Valida API_URL" antecede tudo, exigindo só origem https
+  (`^https://[A-Za-z0-9.-]+(:[0-9]+)?$`, sem caminho). Valor malformado (ex.: `http://x`,
+  `https://x/caminho`, `https://x;rm`) falha o build CEDO, antes do heredoc do `config.json`
+  e do `sed` na CSP (prova local: a lógica antiga escrevia os três valores inválidos com
+  exit 0). O `sed` usa delimitador `|`, que uma origem validada nunca contém.
 
 - **Forwarded headers: strategy FRAMEWORK → NATIVE** (RemoteIpValve do Tomcat): o
   `ForwardedHeaderFilter` (usado pela strategy `framework`) está marcado para remoção no Spring

@@ -41,7 +41,23 @@ class FlywayMigradorConfigTest {
   }
 
   @Test
-  @DisplayName("perfis dev/test: spring.flyway.user NÃO existe (Flyway herda o datasource)")
+  @DisplayName("perfil prod + DB_URL: spring.flyway.url resolve a ela (URL explícita do Flyway)")
+  void prodResolveUrlDoMigrador() {
+    base.withPropertyValues(
+            "spring.profiles.active=prod",
+            "DB_URL=jdbc:postgresql://banco.exemplo.dev:5432/champion_favorito")
+        .run(ctx -> {
+          assertNull(ctx.getStartupFailure(), "contexto de configuração deve subir");
+          assertEquals(
+              "jdbc:postgresql://banco.exemplo.dev:5432/champion_favorito",
+              ctx.getEnvironment().getProperty("spring.flyway.url"),
+              "prod deve definir spring.flyway.url via DB_URL");
+        });
+  }
+
+  @Test
+  @DisplayName(
+      "perfis dev/test: spring.flyway.user e spring.flyway.url NÃO existem (herda datasource)")
   void devTestNaoTemFlywayUser() {
     for (String perfil : new String[] {"dev", "test"}) {
       base.withPropertyValues("spring.profiles.active=" + perfil)
@@ -50,6 +66,9 @@ class FlywayMigradorConfigTest {
             assertNull(
                 ctx.getEnvironment().getProperty("spring.flyway.user"),
                 "perfil " + perfil + " não pode ter spring.flyway.user");
+            assertNull(
+                ctx.getEnvironment().getProperty("spring.flyway.url"),
+                "perfil " + perfil + " não pode ter spring.flyway.url");
           });
     }
   }

@@ -18,6 +18,9 @@ spring:
     # PRESENTE e criaria um datasource dedicado ao Flyway (url vazia) em vez de herdar o da app.
     user: ${FLYWAY_USER}
     password: ${FLYWAY_PASSWORD}
+    # URL explícita do Flyway (hoje a mesma da app): sem ela, quando só o user é informado, a url
+    # depende do fallback do Spring Boot de completar com o datasource da app.
+    url: ${DB_URL}
 
 springdoc:
   api-docs:

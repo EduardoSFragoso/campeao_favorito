@@ -110,11 +110,16 @@ datasource dedicado ao Flyway em vez de herdar o da app.
 
 - **Esquema do banco**: só por migração Flyway versionada. Nunca mexer em tabela na mão nem
   religar `ddl-auto` para algo diferente de `validate`.
-- **Roles no Neon**: produção tem duas roles — `campeao_app` (senha forte no env da VM), **dona
-  das tabelas** (CRUD + `CREATE` apenas no schema `public`, o que o Flyway precisa para a próxima
-  migration), usada pelo Flyway e pela aplicação; e `campeao_backup`, **só leitura**, usada pelo
-  backup (`backup-neon.yml`). Nada de `neondb_owner` no runtime. Conexão pelo host `-pooler` com
-  `sslmode=require` (sem `channel_binding` — o JDBC não usa).
+- **Roles no Neon**: produção tem TRÊS roles — `campeao_migrador`, **dona do esquema**
+  (tabelas, sequências e `flyway_schema_history`), usada SÓ pelo Flyway via
+  `FLYWAY_USER`/`FLYWAY_PASSWORD` no env da VM; `campeao_app`, usada pela aplicação
+  (DML: `SELECT/INSERT/UPDATE/DELETE` em tabelas + `USAGE/SELECT` em sequências — SEM
+  `CREATE` no schema `public` e SEM acesso à `flyway_schema_history`, mas objetos novos
+  criados pelo migrador já nascem acessíveis via `ALTER DEFAULT PRIVILEGES`); e
+  `campeao_backup`, **só leitura**, usada pelo backup (`backup-neon.yml`). Nada de
+  `neondb_owner` no runtime. Conexão pelo host `-pooler` com `sslmode=require` (sem
+  `channel_binding` — o JDBC não usa). Separação aplicada em produção em 2026-12-09
+  (ver [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md)).
 - **Projeto Neon**: produção vive em UM projeto; o segundo (legado) foi esvaziado. O banco só
   tem `users`, `favorites` e `flyway_schema_history` (confirmado em 2026-11-24). Confirme sempre
   que está no projeto certo antes de rodar qualquer `DROP`/`ALTER` (lição antiga: um `DROP` de
@@ -234,24 +239,11 @@ Priorizadas — da mais urgente para a menos:
    [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
 3. **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito; nota
    "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
-4. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
-   E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML). **Ensaio na
-   branch do Neon CONCLUÍDO, todos os critérios OK** (transação aplicada; verificação de 3.6
-   conforme esperado; migrador cria tabela e a app acessa via DEFAULT PRIVILEGES; a app NÃO
-   cria tabela — `permission denied for schema public`; app sobe e o Flyway valida com o
-   migrador). O plano em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md) reflete
-   as provas do ensaio (grants de pré-requisito `TO CURRENT_USER` antes da transação e
-   `REVOKE` depois do `COMMIT`). **O config do Flyway próprio já está em produção** (jar do
-   PR 103, 2026-12-09, com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM iguais a `DB_USER`/
-   `DB_PASSWORD`); a separação real NÃO aplica o config sozinho — **resta a transação SQL em
-   produção (pendente da confirmação explícita do dono) e, DEPOIS dela, trocar as duas
-   variáveis na VM para o migrador e `systemctl restart`** — nenhum jar novo é necessário
-   (ordem completa na seção 6 do doc; `app.jar.bak` segue como rollback do jar).
-5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
+4. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,
     fora do repositório).
-6. **Alt-main (refresh token, opção B) é SÓ ALTERNATIVA** — a implementação (tabela própria,
+5. **Alt-main (refresh token, opção B) é SÓ ALTERNATIVA** — a implementação (tabela própria,
    endpoint com rotação e renovação silenciosa no interceptor) ficou na `alt-main`, que tem
    problemas conhecidos e NÃO é candidata a substituir a main sem trabalho extra:
    a. a detecção de reuso de refresh token precisa de rollback/revisão;
@@ -260,12 +252,26 @@ Priorizadas — da mais urgente para a menos:
    d. múltiplas abas não foram tratadas (cada aba disputando a rotação pode derrubar sessão).
    A mitigação que está na MAIN (PR 87: JWT de 24h + revogação por `token_ver`) continua o
    estado oficial.
-7. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
+6. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
    a. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
       descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
       expirar — aceitável, mas documentado.
 
 ## Pendências resolvidas (arquivo)
+
+- **Separação das roles do Neon aplicada em produção (2026-12-09)** — EXECUTADA e validada
+  pelo dono, na ordem de [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md):
+  backup manual verde ANTES; role `campeao_migrador` criada com senha forte (só no env da
+  VM); transação da separação aplicada com sucesso (pré-requisitos `TO CURRENT_USER`
+  incluídos); pertencimentos temporários revogados após o `COMMIT`; dono de TODAS as
+  tabelas/sequências = `campeao_migrador`; `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM trocados
+  para o migrador; serviço reiniciado SEM jar novo (o jar do PR 103 já lia as variáveis) —
+  API 200 e login/favoritos validados. Limpeza pós-execução: backup do arquivo de ambiente
+  apagado e branch de ensaio do Neon apagada. Estado: `campeao_migrador` dona do esquema
+  (só Flyway); `campeao_app` DML, sem `CREATE` e sem acesso à `flyway_schema_history`;
+  `campeao_backup` só leitura. **Rollback real** (se um dia precisar): devolver o dono com
+  `ALTER ... OWNER TO campeao_app` e as variáveis `FLYWAY_*` para `campeao_app`, NESSA
+  ordem, sem reiniciar o serviço entre as etapas.
 
 - **Validação da `API_URL` no deploy do Pages** (`deploy-gh-pages.yml`): a variável de
   repositório não é mais interpolada direto no `run:` — passa por `env:` nos passos que a

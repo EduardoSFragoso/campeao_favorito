@@ -3,8 +3,9 @@
 **Status: ensaio CONCLUÍDO na branch do Neon (todos os critérios OK — seção 5); produção
 NÃO foi tocada.** O SQL foi executado e validado na branch de ensaio (com auto-delete);
 a execução em produção está pendente da confirmação explícita do dono (seção 6). O
-config do Flyway próprio está no PR 103 (`spring.flyway.user/password/url` no perfil
-prod). Nenhum segredo nem host neste documento.
+config do Flyway próprio (PR 103) JÁ ESTÁ EM PRODUÇÃO — jar publicado em 2026-12-09,
+com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM iguais a `DB_USER`/`DB_PASSWORD` (comportamento
+idêntico ao de antes). Nenhum segredo nem host neste documento.
 
 ## 1. Estado atual
 
@@ -178,7 +179,7 @@ Repetir os quatro blocos de 3.0. Espera-se:
   dados, e `flyway_schema_history` NÃO aparece (o `REVOKE ALL` do passo (b) a tirou);
 - `has_schema_privilege('campeao_app', 'public', 'CREATE')` = `false`.
 
-## 4. Mudança de código/config (implementada no PR 103)
+## 4. Mudança de código/config (implementada no PR 103 e EM PRODUÇÃO desde 2026-12-09)
 
 - **`backend/src/main/resources/application-prod.yml`** (SÓ no perfil prod): definir
   `spring.flyway.user: ${FLYWAY_USER}`, `spring.flyway.password: ${FLYWAY_PASSWORD}` e
@@ -263,8 +264,11 @@ na branch do Neon está concluído (seção 5); os passos abaixo são a ordem va
    separação FALHARIA (a role perdeu o `CREATE` e o acesso ao histórico) — se o serviço
    reiniciar com o jar atual nesse intervalo, o boot morre. A janela é curta, mas existe:
    não reiniciar o serviço entre o `COMMIT` e o passo 4.
-4. ⚠️ **Trocar o jar** (PR 103) e reiniciar — um único restart, que ativa as variáveis
-   novas e o Flyway com o migrador (`app.jar.bak` conservado para rollback).
+4. ⚠️ **Reiniciar o serviço** (`systemctl restart campeao-favorito`) para ler as
+   variáveis novas do migrador — **nenhum jar novo é necessário**: o jar em produção já
+   é o do PR 103 (publicado 2026-12-09, com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM
+   iguais a `DB_USER`/`DB_PASSWORD`, comportamento idêntico ao de antes da separação).
+   O `app.jar.bak` segue como rollback do jar.
 5. **Validar**: cadastro + login (DML ok), health ok, e se houver migração nova no jar,
    `installed_by = campeao_migrador`.
 

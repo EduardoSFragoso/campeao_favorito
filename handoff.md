@@ -241,10 +241,12 @@ Priorizadas — da mais urgente para a menos:
    cria tabela — `permission denied for schema public`; app sobe e o Flyway valida com o
    migrador). O plano em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md) reflete
    as provas do ensaio (grants de pré-requisito `TO CURRENT_USER` antes da transação e
-   `REVOKE` depois do `COMMIT`); o config do Flyway próprio está no PR 103. **Resta SÓ a
-   execução em produção, PENDENTE da confirmação explícita do dono** — ordem na seção 6 do
-   doc (transação com o app em execução; variáveis na VM só DEPOIS do `COMMIT`, sem restart
-   entre as etapas).
+   `REVOKE` depois do `COMMIT`). **O config do Flyway próprio já está em produção** (jar do
+   PR 103, 2026-12-09, com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM iguais a `DB_USER`/
+   `DB_PASSWORD`); a separação real NÃO aplica o config sozinho — **resta a transação SQL em
+   produção (pendente da confirmação explícita do dono) e, DEPOIS dela, trocar as duas
+   variáveis na VM para o migrador e `systemctl restart`** — nenhum jar novo é necessário
+   (ordem completa na seção 6 do doc; `app.jar.bak` segue como rollback do jar).
 5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,
@@ -300,7 +302,10 @@ Priorizadas — da mais urgente para a menos:
 - **Deploy do backend na VM (PRs 89 e 93)** — FEITO e validado de ponta a ponta pelo dono:
   cadastro, e-mail de verificação entregue via Gmail SMTP, link de verificação (rota com
   hash) e login. Rollback do jar validado pelo `app.jar.bak`. O checklist de deploy viveu
-  aqui; o jar em produção cobre os PRs 71–94.
+  aqui; o jar em produção cobre os PRs 71–94. **Jar do PR 103 em produção desde 2026-12-09**:
+  o Flyway do perfil prod lê `FLYWAY_USER`/`FLYWAY_PASSWORD`/`spring.flyway.url`, que na VM
+  apontam hoje para a MESMA role do datasource (campeao_app) — comportamento idêntico ao
+  anterior; a separação real de roles não aplicou ainda (pendência 4).
 
   **Resultado do ensaio de rollback** (jar anterior contra banco JÁ migrado — V2 e V3
   aplicadas): o jar antigo SOBE normalmente, então **voltar o `app.jar.bak` NÃO exige

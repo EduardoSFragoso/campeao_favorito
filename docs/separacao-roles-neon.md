@@ -1,10 +1,10 @@
 # Plano — separar roles de migração e de runtime no Neon
 
-**Status: PLANO, NADA FOI APLICADO.** Este documento é o material de revisão do dono:
-o SQL aqui NÃO foi executado em produção nem em branch, e nenhum código/config mudou.
-Tudo que toca produção está marcado com ⚠️ e exige confirmação explícita do dono antes
-de rodar (regra do AGENTS.md: sem `DROP`/`ALTER` em produção sem confirmação; migracoes
-sempre ensaiadas primeiro numa branch do Neon). Sem segredos nem hosts neste documento.
+**Status: ensaio CONCLUÍDO na branch do Neon (todos os critérios OK — seção 5); produção
+NÃO foi tocada.** O SQL foi executado e validado na branch de ensaio (com auto-delete);
+a execução em produção está pendente da confirmação explícita do dono (seção 6). O
+config do Flyway próprio está no PR 103 (`spring.flyway.user/password/url` no perfil
+prod). Nenhum segredo nem host neste documento.
 
 ## 1. Estado atual
 
@@ -86,6 +86,19 @@ SELECT format('ALTER SEQUENCE public.%I OWNER TO campeao_migrador;', sequencenam
 FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner = 'campeao_app';
 ```
 
+Pré-requisitos do executor — o ensaio na branch do Neon PROVOU que, sem eles, o
+`ALTER OWNER` falha: sem `CREATE` no schema, o erro é `permission denied for schema
+public`; sem poder assumir as duas roles (`SET ROLE`), o erro é `must be owner of
+table flyway_schema_history`. Rodar ANTES da transação:
+
+```sql
+GRANT USAGE, CREATE ON SCHEMA public TO campeao_migrador;
+GRANT campeao_app TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
+GRANT campeao_migrador TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
+```
+
+(`CURRENT_USER` é a role executora no console do Neon — a dona do banco.)
+
 A transação em si (copiar inteira; inclui necessariamente `flyway_schema_history`,
 que é uma tabela como as outras):
 
@@ -127,6 +140,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE campeao_migrador IN SCHEMA public
 REVOKE CREATE ON SCHEMA public FROM campeao_app;
 
 COMMIT;
+
+-- DEPOIS do COMMIT: desfazer os memberships temporários do executor
+REVOKE campeao_app FROM CURRENT_USER;
+REVOKE campeao_migrador FROM CURRENT_USER;
 ```
 
 A tabela `favorites` referência `users` por FK — trocar o dono não mexe nas
@@ -161,13 +178,12 @@ Repetir os quatro blocos de 3.0. Espera-se:
   dados, e `flyway_schema_history` NÃO aparece (o `REVOKE ALL` do passo (b) a tirou);
 - `has_schema_privilege('campeao_app', 'public', 'CREATE')` = `false`.
 
-## 4. Mudança de código/config (DESCRITO, não implementado)
+## 4. Mudança de código/config (implementada no PR 103)
 
 - **`backend/src/main/resources/application-prod.yml`** (SÓ no perfil prod): definir
-  `spring.flyway.user: ${FLYWAY_USER}` e `spring.flyway.password: ${FLYWAY_PASSWORD}`
-  (e `spring.flyway.url` só se um dia o migrador usar outra rota de conexão; hoje o
-  default herda o datasource). O `spring.datasource.username/password` continua a
-  `campeao_app` — é o runtime.
+  `spring.flyway.user: ${FLYWAY_USER}`, `spring.flyway.password: ${FLYWAY_PASSWORD}` e
+  `spring.flyway.url: ${DB_URL}` (sem default em nenhuma). O
+  `spring.datasource.username/password` continua a `campeao_app` — é o runtime.
 - **Por que NÃO no `application.yml`**: se a propriedade existir no YAML de todos os
   perfis, o valor precisa de um default (`${FLYWAY_USER:}` para não quebrar o boot em
   dev/CI) — e aí, em dev/CI, o Spring Boot lê `spring.flyway.user` PRESENTE (ainda que
@@ -189,23 +205,13 @@ redefinir senhas das roles se a branch não as trouxer — comportamento a confi
 hora, no console do Neon. Rodar o SQL da seção 3 INTEIRO na branch (sem tocar
 produção) e depois:
 
-**Risco conhecido do ensaio — `ALTER ... OWNER TO` pode falhar por pertencimento de
-role.** O Postgres exige que quem executa o `ALTER ... OWNER TO campeao_migrador`
-consiga `SET ROLE campeao_migrador`; na prática, no Neon, o erro documentado é
-`must be able to set role for object` ou `must be owner of table ...`. Saída
-documentada: `GRANT` TEMPORÁRIO da role alvo para a role executora, revertido logo
-depois da transação:
-
-```sql
--- antes da transação (para a role executora poder assumir a alvo)
-GRANT campeao_migrador TO <ROLE_EXECUTORA>;
--- ... roda a transação de 3.2 ...
--- depois do COMMIT (higiene: desfazer o membership)
-REVOKE campeao_migrador FROM <ROLE_EXECUTORA>;
-```
-
-Se o `OWNER TO` falhar por outra razão (não pertencimento), NÃO improvisar: registrar
-o erro no `handoff.md` e reavaliar o plano.
+**Risco PROVADO no ensaio e já incorporado ao script de 3.2.** Sem os grants de
+pré-requisito, o `ALTER ... OWNER TO` falha por pertencimento de role (`must be able to
+set role for object` / `must be owner of table flyway_schema_history`) ou por falta de
+`CREATE` no schema (`permission denied for schema public`). A saída é o que está em
+3.2: os `GRANT ... TO CURRENT_USER WITH INHERIT TRUE, SET TRUE` ANTES da transação e os
+`REVOKE ... FROM CURRENT_USER` DEPOIS do `COMMIT`. Se o `OWNER TO` falhar por outra
+razão, NÃO improvisar: registrar o erro no `handoff.md` e reavaliar o plano.
 
 1. Subir a aplicação **contra a branch** apontando `DATABASE_URL` para ela, com
    datasource `campeao_app` e `FLYWAY_USER=campeao_migrador` → a app sobe e o health
@@ -226,21 +232,39 @@ o erro no `handoff.md` e reavaliar o plano.
 `CorridaBancoRealTest` verde. Qualquer falha: NÃO seguir para produção; registrar o
 resultado no `handoff.md` e reavaliar o plano.
 
+**Resultado do ensaio (branch do Neon, com auto-delete) — TODOS os critérios OK:**
+
+- a transação de 3.2 aplicou sem erro COM os grants de pré-requisito (e a verificação
+  de 3.6 conferiu exatamente como esperado: dono = `campeao_migrador`, grants de DML
+  sem o histórico, `CREATE` fechado para a app);
+- o migrador criou uma tabela de teste e a app a acessou — os `ALTER DEFAULT
+  PRIVILEGES` funcionam para objetos futuros;
+- a app NÃO conseguiu criar tabela (`permission denied for schema public`);
+- a app subiu e o Flyway validou/aplicou com o migrador.
+
 ## 6. Ordem de deploy em produção (SÓ com confirmação explícita do dono)
+
+**PENDENTE da confirmação explícita do dono — nada foi aplicado em produção.** O ensaio
+na branch do Neon está concluído (seção 5); os passos abaixo são a ordem validada.
 
 1. **Backup manual**: rodar `backup-neon.yml` (_Run workflow_) e confirmar verde + validar
    o artifact — é o ponto de restauração do rollback.
-2. ⚠️ **SQL da seção 3 em produção** (3.1, depois a transação única de 3.2, com as
-   verificações de leitura antes e depois). O bloco 3.2–3.5 roda em UMA transação
-   (`BEGIN` … `COMMIT`) OBRIGATORIAMENTE: o `OWNER TO` tira de `campeao_app` as
-   permissões implícitas de dono no mesmo instante, então FORA de transação haveria
-   uma janela REAL de `permission denied` para a aplicação entre o `ALTER` e os
-   `GRANT`. Na transação, as outras sessões seguem vendo o estado de antes até o
-   `COMMIT` — e qualquer falha desfaz tudo.
-3. ⚠️ **Variáveis na VM antes do jar**: acrescentar `FLYWAY_USER`/`FLYWAY_PASSWORD` ao
-   env do systemd. O jar atual ignora — sem efeito até o passo 4.
-4. ⚠️ **Trocar o jar** (procedimento de `docs/auditoria-infra.md`/handoff: `app.jar.bak`
-   conservado) e reiniciar o serviço.
+2. ⚠️ **SQL da seção 3 em produção** (3.1, depois os grants de pré-requisito e a
+   transação única de 3.2, com as verificações de leitura antes e depois) — **com o app
+   EM EXECUÇÃO** (não precisa parar nada): a transação é atômica e as outras sessões
+   seguem vendo o estado de antes até o `COMMIT` (o `OWNER TO` tira de `campeao_app` as
+   permissões implícitas de dono no mesmo instante — FORA de transação haveria janela
+   REAL de `permission denied`). Os `REVOKE` dos memberships do executor vêm logo após
+   o `COMMIT`.
+3. ⚠️ **Variáveis `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM SÓ DEPOIS do `COMMIT` — e SEM
+   reiniciar o app entre as duas etapas.** Trocar o env do systemd para o migrador
+   imediatamente após o `COMMIT` (a troca no arquivo não afeta o processo em execução —
+   o systemd relê no restart). Motivo: um boot do Flyway com `campeao_app` DEPOIS da
+   separação FALHARIA (a role perdeu o `CREATE` e o acesso ao histórico) — se o serviço
+   reiniciar com o jar atual nesse intervalo, o boot morre. A janela é curta, mas existe:
+   não reiniciar o serviço entre o `COMMIT` e o passo 4.
+4. ⚠️ **Trocar o jar** (PR 103) e reiniciar — um único restart, que ativa as variáveis
+   novas e o Flyway com o migrador (`app.jar.bak` conservado para rollback).
 5. **Validar**: cadastro + login (DML ok), health ok, e se houver migração nova no jar,
    `installed_by = campeao_migrador`.
 
@@ -251,8 +275,8 @@ Inverter a propriedade e as variáveis:
 1. Trocar o jar de volta (`app.jar.bak`) — o jar antigo não conhece `FLYWAY_*` e o
    Flyway volta a rodar como o usuário do datasource.
 2. ⚠️ Reverter a propriedade ANTES de reiniciar (senão a próxima migração do jar antigo
-   falha por falta de DDL). O mesmo risco de pertencimento de role da seção 5 vale
-   aqui — use o `GRANT` temporário se o `OWNER TO` recusar:
+   falha por falta de DDL). Os mesmos pré-requisitos de role provados no ensaio valem
+   aqui — os `GRANT ... TO CURRENT_USER` de 3.2 antes, `REVOKE` depois:
 
    ```sql
    SELECT format('ALTER TABLE public.%I OWNER TO campeao_app;', tablename)

@@ -235,11 +235,16 @@ Priorizadas — da mais urgente para a menos:
 3. **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito; nota
    "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
 4. **Separar roles de migração e de runtime no Neon** — hoje a `campeao_app` é dona das tabelas
-   E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML) exige ensaio em
-   branch do Neon e confirmação do dono antes de qualquer troca no env da VM. **Plano completo
-   pronto para revisão em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md)** (SQL em
-   ordem com verificações, ensaio obrigatório em branch com auto-delete, rollback e ordem de
-   deploy) — NADA foi aplicado: sem SQL em produção/branch e sem mudança de código/config.
+   E roda o Flyway; separar role de migração (DDL) de role de runtime (só DML). **Ensaio na
+   branch do Neon CONCLUÍDO, todos os critérios OK** (transação aplicada; verificação de 3.6
+   conforme esperado; migrador cria tabela e a app acessa via DEFAULT PRIVILEGES; a app NÃO
+   cria tabela — `permission denied for schema public`; app sobe e o Flyway valida com o
+   migrador). O plano em [docs/separacao-roles-neon.md](docs/separacao-roles-neon.md) reflete
+   as provas do ensaio (grants de pré-requisito `TO CURRENT_USER` antes da transação e
+   `REVOKE` depois do `COMMIT`); o config do Flyway próprio está no PR 103. **Resta SÓ a
+   execução em produção, PENDENTE da confirmação explícita do dono** — ordem na seção 6 do
+   doc (transação com o app em execução; variáveis na VM só DEPOIS do `COMMIT`, sem restart
+   entre as etapas).
 5. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
     atual, trade-offs e passos de validação/rollback no
     [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,

@@ -1,13 +1,13 @@
 # Plano — separar roles de migração e de runtime no Neon
 
-**Status: ensaio CONCLUÍDO na branch do Neon (todos os critérios OK — seção 5); produção
-NÃO foi tocada.** O SQL foi executado e validado na branch de ensaio (com auto-delete);
-a execução em produção está pendente da confirmação explícita do dono (seção 6). O
-config do Flyway próprio (PR 103) JÁ ESTÁ EM PRODUÇÃO — jar publicado em 2026-12-09,
-com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM iguais a `DB_USER`/`DB_PASSWORD` (comportamento
-idêntico ao de antes). Nenhum segredo nem host neste documento.
+**Status: EXECUTADO EM PRODUÇÃO em 2026-12-09.** Ensaio na branch do Neon: todos os
+critérios OK (seção 5). Execução em produção: backup manual verde antes, transação
+aplicada, variáveis trocadas, serviço reiniciado sem jar novo, API 200 e
+login/favoritos validados (registro completo na seção 6). O ensaio e a execução
+confirmaram os pré-requisitos de role documentados em 3.2. Nenhum segredo nem host
+neste documento.
 
-## 1. Estado atual
+## 1. Estado ANTES (até 2026-12-09)
 
 - `campeao_app` é **dona das tabelas** do schema `public` (CRUD + `CREATE` no schema, o
   que o Flyway precisa) e é a role usada pela aplicação **E** pelo Flyway no boot.
@@ -19,11 +19,11 @@ idêntico ao de antes). Nenhum segredo nem host neste documento.
 Problema: a role de runtime poder DDL (`CREATE` no schema) amplia o estrago de um
 vazamento da senha da app — um invasor poderia criar/alterar estruturas, não só dados.
 
-## 2. Alvo
+## 2. Alvo — APLICADO em 2026-12-09
 
 | Role | Uso | Privilégios |
 |---|---|---|
-| `campeao_migrador` (NOVA) | SÓ o Flyway, nunca a aplicação | Dona das tabelas, sequências e `flyway_schema_history` (DDL) |
+| `campeao_migrador` (criada em 2026-12-09) | SÓ o Flyway, nunca a aplicação | Dona das tabelas, sequências e `flyway_schema_history` (DDL) |
 | `campeao_app` | Aplicação em runtime | `SELECT/INSERT/UPDATE/DELETE` nas tabelas + `USAGE/SELECT` nas sequências; **sem** `CREATE` no schema `public`, **sem** DDL |
 | `campeao_backup` | Backup diário | (inalterado) só leitura, `pg_read_all_data` |
 
@@ -243,58 +243,42 @@ resultado no `handoff.md` e reavaliar o plano.
 - a app NÃO conseguiu criar tabela (`permission denied for schema public`);
 - a app subiu e o Flyway validou/aplicou com o migrador.
 
-## 6. Ordem de deploy em produção (SÓ com confirmação explícita do dono)
+## 6. Ordem de deploy em produção — EXECUTADA em 2026-12-09 ✅
 
-**PENDENTE da confirmação explícita do dono — nada foi aplicado em produção.** O ensaio
-na branch do Neon está concluído (seção 5); os passos abaixo são a ordem validada.
+**EXECUTADA e validada pelo dono em 2026-12-09, nesta ordem e sem intercorrências:**
 
-1. **Backup manual**: rodar `backup-neon.yml` (_Run workflow_) e confirmar verde + validar
-   o artifact — é o ponto de restauração do rollback.
-2. ⚠️ **SQL da seção 3 em produção** (3.1, depois os grants de pré-requisito e a
-   transação única de 3.2, com as verificações de leitura antes e depois) — **com o app
-   EM EXECUÇÃO** (não precisa parar nada): a transação é atômica e as outras sessões
-   seguem vendo o estado de antes até o `COMMIT` (o `OWNER TO` tira de `campeao_app` as
-   permissões implícitas de dono no mesmo instante — FORA de transação haveria janela
-   REAL de `permission denied`). Os `REVOKE` dos memberships do executor vêm logo após
-   o `COMMIT`.
-3. ⚠️ **Variáveis `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM SÓ DEPOIS do `COMMIT` — e SEM
-   reiniciar o app entre as duas etapas.** Trocar o env do systemd para o migrador
-   imediatamente após o `COMMIT` (a troca no arquivo não afeta o processo em execução —
-   o systemd relê no restart). Motivo: um boot do Flyway com `campeao_app` DEPOIS da
-   separação FALHARIA (a role perdeu o `CREATE` e o acesso ao histórico) — se o serviço
-   reiniciar com o jar atual nesse intervalo, o boot morre. A janela é curta, mas existe:
-   não reiniciar o serviço entre o `COMMIT` e o passo 4.
-4. ⚠️ **Reiniciar o serviço** (`systemctl restart campeao-favorito`) para ler as
-   variáveis novas do migrador — **nenhum jar novo é necessário**: o jar em produção já
-   é o do PR 103 (publicado 2026-12-09, com `FLYWAY_USER`/`FLYWAY_PASSWORD` na VM
-   iguais a `DB_USER`/`DB_PASSWORD`, comportamento idêntico ao de antes da separação).
-   O `app.jar.bak` segue como rollback do jar.
-5. **Validar**: cadastro + login (DML ok), health ok, e se houver migração nova no jar,
-   `installed_by = campeao_migrador`.
+1. **Backup manual**: `backup-neon.yml` rodado manualmente e confirmado verde + artifact
+   validado ANTES de qualquer alteração.
+2. **SQL da seção 3**: role `campeao_migrador` criada com senha forte (só no env da VM);
+   grants de pré-requisito; transação única de 3.2 aplicada com sucesso (app em
+   execução); pertencimentos temporários (`TO CURRENT_USER`) revogados após o `COMMIT`;
+   verificações de leitura confirmaram dono de TODAS as tabelas/sequências =
+   `campeao_migrador` (3.6 conforme esperado).
+3. **Variáveis na VM DEPOIS do `COMMIT`, sem reiniciar o app entre as etapas**:
+   `FLYWAY_USER`/`FLYWAY_PASSWORD` trocados para o migrador.
+4. **Reinício do serviço** (`systemctl restart`) — sem jar novo (o jar do PR 103 já lia
+   as variáveis; `app.jar.bak` segue como rollback do jar).
+5. **Validação**: API 200 e login/favoritos validados.
+
+Limpeza pós-execução: backup do arquivo de ambiente apagado e branch de ensaio do Neon
+(com auto-delete) apagada.
 
 ## 7. Rollback (produção, ⚠️, só com o dono)
 
-Inverter a propriedade e as variáveis:
+**Rollback real da separação de roles** (sem envolver jar — o jar atual não precisa
+voltar; `app.jar.bak` segue como rollback SEPARADO, só se o próprio jar precisar regredir):
 
-1. Trocar o jar de volta (`app.jar.bak`) — o jar antigo não conhece `FLYWAY_*` e o
-   Flyway volta a rodar como o usuário do datasource.
-2. ⚠️ Reverter a propriedade ANTES de reiniciar (senão a próxima migração do jar antigo
-   falha por falta de DDL). Os mesmos pré-requisitos de role provados no ensaio valem
-   aqui — os `GRANT ... TO CURRENT_USER` de 3.2 antes, `REVOKE` depois:
-
-   ```sql
-   SELECT format('ALTER TABLE public.%I OWNER TO campeao_app;', tablename)
-   FROM pg_tables WHERE schemaname = 'public' AND tableowner = 'campeao_migrador';
-   SELECT format('ALTER SEQUENCE public.%I OWNER TO campeao_app;', sequencename)
-   FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner = 'campeao_migrador';
-   GRANT CREATE ON SCHEMA public TO campeao_app;
-   -- (opcional) DROP ROLE se nada mais depender: só depois de revogar grants e
-   -- reatribuir propriedade; conferir pg_auth_members antes
-   ```
-
-3. Remover `FLYWAY_USER`/`FLYWAY_PASSWORD` do env da VM (ou deixar — o jar antigo
-   ignora; remover por higiene).
-4. **Catastrofico** (dados corrompidos): restaurar o banco do backup do passo 1 da
-   seção 6 — a alteração de roles NÃO é motivo de restore por si só; nunca `DROP` por
-   conta própria.
+1. ⚠️ **Devolver o dono**: `ALTER ... OWNER TO campeao_app` nas tabelas e sequências
+   (mesmos pré-requisitos de role de 3.2: os `GRANT ... TO CURRENT_USER` antes, os
+   `REVOKE` depois) + `GRANT CREATE ON SCHEMA public TO campeao_app;`.
+2. ⚠️ **Devolver as variáveis**: `FLYWAY_USER`/`FLYWAY_PASSWORD` de volta para
+   `campeao_app` (mesmos valores de `DB_USER`/`DB_PASSWORD`) no env da VM.
+3. **NESSA ORDEM (1 → 2), SEM reiniciar o serviço entre as etapas** — um boot com
+   `FLYWAY_*` do migrador contra um banco que voltou a ser do `campeao_app` falha, e um
+   boot com `FLYWAY_*` da app contra um banco ainda do migrador não aplica DDL. O
+   systemd só lê as variáveis no restart, que é o passo final (e só se for preciso —
+   o processo em execução não é afetado por nenhuma das duas etapas).
+4. **Catastrófico** (dados corrompidos): restaurar o banco do backup manual (o mais
+   recente verde do `backup-neon.yml`) — a alteração de roles NÃO é motivo de restore
+   por si só; nunca `DROP` por conta própria.
 5. Registrar no `handoff.md` o que foi feito e o resultado.

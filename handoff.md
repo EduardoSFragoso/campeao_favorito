@@ -228,34 +228,39 @@ Cada linha em uma frase; branch/main sempre pelo fluxo PR → Rebase and merge.
 
 ## Pendências / próximos passos
 
-Priorizadas — da mais urgente para a menos:
+**Nenhuma pendência técnica aberta** — a última (separação das roles do Neon) foi
+executada em produção em 2026-12-09 (arquivo abaixo). Observação mantida como
+comportamento ACEITO:
 
-1. **Chave de produção pessoal da Riot** — com ela o elo ranqueado volta a ser exibido (o
-   degrade já está pronto). Rascunho em `docs/riot-personal-key-application.md`; passos do
-   pedido no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 5 (ação do dono no portal).
-2. **Qualquer CDN/proxy novo na frente da API** — reavaliar a sobrescrita de
-   `X-Forwarded-For`/`Forwarded` do vhost e a strategy `framework` (os rate limits por IP —
-   login e register — dependem disso). Nota "quando revisar" no
-   [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
-3. **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito; nota
-   "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
-4. **`PermitRootLogin` no sshd** (ex.: `prohibit-password`) — endurecimento opcional; estado
-    atual, trade-offs e passos de validação/rollback no
-    [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4 (aplicação é decisão do dono,
-    fora do repositório).
-5. **Alt-main (refresh token, opção B) é SÓ ALTERNATIVA** — a implementação (tabela própria,
-   endpoint com rotação e renovação silenciosa no interceptor) ficou na `alt-main`, que tem
-   problemas conhecidos e NÃO é candidata a substituir a main sem trabalho extra:
-   a. a detecção de reuso de refresh token precisa de rollback/revisão;
-   b. `/api/auth/refresh` sem rate limit;
-   c. sem limpeza/rotação de tokens antigos (tabela só cresce);
-   d. múltiplas abas não foram tratadas (cada aba disputando a rotação pode derrubar sessão).
-   A mitigação que está na MAIN (PR 87: JWT de 24h + revogação por `token_ver`) continua o
-   estado oficial.
-6. **Melhorias pequenas de e-mail/deploy** (fatos observados, ainda sem correção):
-   a. a janela de 5 min do reenvio conta desde o último pedido GRAVADO: se o e-mail foi
-      descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a janela
-      expirar — aceitável, mas documentado.
+- a janela de 5 min do reenvio de verificação conta desde o último pedido GRAVADO: se o
+  e-mail foi descartado (fila cheia) ou falhou, o reenvio legítimo fica bloqueado até a
+  janela expirar — aceitável, mas documentado.
+
+## Decisões do dono e notas
+
+- **`PermitRootLogin` no sshd: NÃO aplicar** (decisão do dono) — o risco de a VM ficar
+  inacessível supera o ganho do endurecimento; o estado atual (autenticação por senha
+  DESLIGADA, só chave) fica como está. Estado, trade-offs e passos de validação continuam
+  no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 4.
+- **Chave de produção pessoal da Riot: dependência EXTERNA** — depende da aprovação da
+  Riot Games ao projeto, não do dono. Com ela o elo ranqueado volta a ser exibido (o
+  degrade já está pronto). Rascunho em `docs/riot-personal-key-application.md`; passos do
+  pedido no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 5.
+- **Alt-main: implementação ALTERNATIVA do JWT/refresh token, escolhida como referência
+  para o futuro — NUNCA entra na main** (decisão do dono, já tomada entre duas formas de
+  implementar; a main segue com o PR 87: JWT de 24h + revogação por `token_ver`). Notas
+  para quem for trabalhar nela (não são pendências da main):
+  - rollback da detecção de reuso por `@Transactional` (precisa de revisão);
+  - `/api/auth/refresh` sem rate limit;
+  - sem limpeza de tokens expirados (a tabela só cresce);
+  - múltiplas abas não tratadas (cada aba disputando a rotação pode derrubar sessão);
+  - token longo no localStorage.
+- **Qualquer CDN/proxy novo na frente da API** — reavaliar a sobrescrita de
+  `X-Forwarded-For`/`Forwarded` do vhost (os rate limits por IP — login e register —
+  dependem disso; a strategy já é `native` desde o PR 98). Nota "quando revisar" no
+  [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
+- **CodeQL/setup explícito de code scanning** — o default setup cobre Java+TS há muito;
+  nota "quando revisar" no [docs/rotacao-chaves.md](docs/rotacao-chaves.md), seção 3.
 
 ## Pendências resolvidas (arquivo)
 

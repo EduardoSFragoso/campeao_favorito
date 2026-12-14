@@ -8,6 +8,13 @@ spring:
     password: ${DB_PASSWORD:postgres}
     hikari:
       maximum-pool-size: 4
+      # Neon (plano gratuito, 100 CU-h/mês): o keepalive padrão do HikariCP (2 min) cutuca cada
+      # conexão ociosa e mantém o compute do banco acordado 24 h/dia — e o autosuspend do Neon é
+      # de 5 min. Pool esvazia quando ocioso (minimum-idle 0, idle 60s) e sem keepalive → o
+      # banco dorme. Custo aceito: o primeiro acesso depois do suspend é mais lento.
+      minimum-idle: 0
+      idle-timeout: 60000
+      keepalive-time: 0
   jpa:
     # o esquema é governado pelo Flyway (db/migration); o Hibernate só valida
     hibernate:

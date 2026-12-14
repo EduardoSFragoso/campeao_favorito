@@ -124,6 +124,15 @@ datasource dedicado ao Flyway em vez de herdar o da app.
   tem `users`, `favorites` e `flyway_schema_history` (confirmado em 2026-11-24). Confirme sempre
   que está no projeto certo antes de rodar qualquer `DROP`/`ALTER` (lição antiga: um `DROP` de
   tabela de terceiro só foi recuperado via point-in-time restore).
+- **Neon dormindo (Hikari)**: observado em 2026-12 — **85 CU-h em 14 dias** (plano gratuito,
+  100 CU-h/mês) com o banco ligado 24 h/dia: o keepalive padrão do HikariCP (2 min) cutuca cada
+  conexão ociosa e o autosuspend do Neon (5 min) nunca disparava. Ajuste em
+  `application.yml`: `minimum-idle: 0`, `idle-timeout: 60000`, `keepalive-time: 0` — o pool
+  esvazia quando ocioso e o banco voltou a **"idle"** (confirmado primeiro pelo dono ajustando
+  as variáveis de ambiente na VM, depois fixado no yml). Custo aceito: **o primeiro acesso
+  depois do suspend é mais lento** (cold start do compute). Na VM, as três variáveis
+  `SPRING_DATASOURCE_HIKARI_*` usadas nesse ajuste passam a ser REDUNDANTES quando o jar novo
+  for publicado — podem ser removidas do env.
 - **Front chamando a API**: por HTTPS, origem servida em `config.json` gerado na CI
   (variável de repositório `API_URL`).
 - **Maestria no grid**: `GET /api/riot/masteries` (JWT obrigatório) devolve a maestria COMPLETA

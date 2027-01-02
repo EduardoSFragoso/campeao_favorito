@@ -247,6 +247,13 @@ comportamento ACEITO:
 
 ## Decisões do dono e notas
 
+- **Acompanhamento de segurança — jjwt 0.13.0 (GHSA-j78m-9g88-c867, high, SEM fix publicado)**:
+  o parser do jjwt tem descompressão deslimitada de JWEs (ataque de OOM/DDoS por JWE altamente
+  compressível). A aplicação **só usa JWS HS256** (assina/verifica os próprios tokens) e **nunca
+  descriptografa JWE** — explorar exigiria uma JWE que o parser conseguisse decifrar, ou seja,
+  conhecer a chave simétrica do app (a essa altura o atacante já controla a sessão). Risco
+  prático baixo, mas **não há versão corrigida**: quando o jjwt publicar um fix, subir a
+  dependency e fechar o alerta #6 do Dependabot. Até lá: risco aceito e monitorado.
 - **`PermitRootLogin` no sshd: NÃO aplicar** (decisão do dono) — o risco de a VM ficar
   inacessível supera o ganho do endurecimento; o estado atual (autenticação por senha
   DESLIGADA, só chave) fica como está. Estado, trade-offs e passos de validação continuam
